@@ -552,6 +552,9 @@ void setup() {
 
 void loop() {
   // Kartın yazılımının çalıştığını gösteren gömülü LED kalp atışı.
-  digitalWrite(DAHILI_LED_PIN, !digitalRead(DAHILI_LED_PIN));
+  static bool led_acik = false;
+  led_acik = !led_acik;
+  digitalWrite(DAHILI_LED_PIN, led_acik);
+  Serial.printf("[LED] GPIO%d = %d\n", DAHILI_LED_PIN, led_acik);
   vTaskDelay(pdMS_TO_TICKS(500));
 }
