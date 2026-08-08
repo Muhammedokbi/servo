@@ -113,6 +113,25 @@ void esp_now_veri_geldi(const esp_now_recv_info_t *bilgi, const uint8_t *veri, i
 void esp_now_baslat() {
   WiFi.mode(WIFI_STA);
 
+  // WiFi.mode() dönünce radyo her zaman hemen hazır olmuyor; MAC adresi
+  // sıfır (00:00:00:00:00:00) geliyorsa esp_now_send() sessizce başarısız
+  // oluyordu. Radyo gerçekten hazır olana kadar (en fazla 1 sn) bekleriz.
+  uint8_t mac[6] = {0};
+  int denenen = 0;
+  do {
+    WiFi.macAddress(mac);
+    if (mac[0] || mac[1] || mac[2] || mac[3] || mac[4] || mac[5]) {
+      break;
+    }
+    delay(50);
+    denenen++;
+  } while (denenen < 20);
+
+  if (mac[0] == 0 && mac[1] == 0 && mac[2] == 0 && mac[3] == 0 && mac[4] == 0 && mac[5] == 0) {
+    Serial.println("[ESPNOW] HATA: 1 sn sonra hala MAC adresi 00:00:00:00:00:00! "
+                    "WiFi radyosu baslamadi, ESP-NOW calismayacak.");
+  }
+
   if (esp_now_init() != ESP_OK) {
     Serial.println("[ESPNOW] Baslatilamadi!");
     return;
@@ -130,7 +149,13 @@ void esp_now_baslat() {
 }
 
 void esp_now_surus_komutu_gonder(const String &komut) {
-  esp_now_send(ESP_NOW_YAYIN_ADRESI, (const uint8_t *)komut.c_str(), komut.length());
+  esp_err_t sonuc = esp_now_send(ESP_NOW_YAYIN_ADRESI, (const uint8_t *)komut.c_str(), komut.length());
+  if (sonuc != ESP_OK) {
+    Serial.print("[ESPNOW] Gonderim HATASI (");
+    Serial.print(sonuc);
+    Serial.print("): ");
+    Serial.println(komut);
+  }
 }
 
 // ======================= Servo Pinleri =======================
@@ -555,6 +580,5 @@ void loop() {
   static bool led_acik = false;
   led_acik = !led_acik;
   digitalWrite(DAHILI_LED_PIN, led_acik);
-  Serial.printf("[LED] GPIO%d = %d\n", DAHILI_LED_PIN, led_acik);
   vTaskDelay(pdMS_TO_TICKS(500));
 }

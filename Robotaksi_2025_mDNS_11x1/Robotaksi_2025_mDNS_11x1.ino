@@ -249,6 +249,12 @@ int manuel_sinyal_override = 0;  // 0 kapali, 1 sol, 2 sag - otomatik hesaba onc
 #define FAR_PIN -1  // TODO: bos GPIO bulunamadi, farlar icin gercek pimi buraya yaz
 bool far_acik = false;
 
+// manuel modda WiFi.mode(WIFI_OFF) cagrilinca ESP-NOW'un peer/callback kaydi
+// siliniyor; otonom moda donulunce WiFi tekrar acilsa bile ESP-NOW yeniden
+// kurulmadan calismiyordu. Bu bayrak otonom moda her donuste yeniden kurulmasi
+// gerekip gerekmedigini takip eder.
+bool esp_now_hazir = false;
+
 void far_ayarla(bool acik) {
   far_acik = acik;
 #if FAR_PIN >= 0
@@ -294,8 +300,31 @@ void esp_now_baslat() {
 
   WiFi.mode(WIFI_STA);
 
+  // WiFi.mode() dönünce radyo her zaman hemen hazır olmuyor; MAC adresi
+  // sıfır (00:00:00:00:00:00) ise ESP-NOW hic calismaz.
+  uint8_t mac[6] = {0};
+  int denenen = 0;
+  do {
+    WiFi.macAddress(mac);
+    if (mac[0] || mac[1] || mac[2] || mac[3] || mac[4] || mac[5]) {
+      break;
+    }
+    delay(50);
+    denenen++;
+  } while (denenen < 20);
+
+  if (mac[0] == 0 && mac[1] == 0 && mac[2] == 0 && mac[3] == 0 && mac[4] == 0 && mac[5] == 0) {
+    Serial.println("ESP-NOW HATA: 1 sn sonra hala MAC adresi sifir, WiFi radyosu baslamadi!");
+  }
+
+  // manuel<->otonom gecislerinde WiFi kapat/ac ESP-NOW durumunu sifirliyor;
+  // temiz bir baslangic icin bu fonksiyon her cagrildiginda once eskisi
+  // kapatilip yeniden kuruluyor (bkz. esp_now_hazir, otonom() ve manual()).
+  esp_now_deinit();
+
   if (esp_now_init() != ESP_OK) {
     Serial.println("ESP-NOW baslatilamadi!");
+    esp_now_hazir = false;
     return;
   }
   esp_now_register_recv_cb(esp_now_veri_geldi);
@@ -305,6 +334,8 @@ void esp_now_baslat() {
   peer.channel = 0;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
+
+  esp_now_hazir = true;
 
   Serial.print("Bu kartin MAC adresi: ");
   Serial.println(WiFi.macAddress());
@@ -411,7 +442,7 @@ otonom_manuel_gecis();
   {
     digitalWrite(oto_manual_led, otonomMod);
 
-    if (!otonomMod) {WiFi.mode(WIFI_OFF); digitalWrite(Led, LOW); manual();} // manual mod. el kumandasından veri al   el_kumandasi();
+    if (!otonomMod) {WiFi.mode(WIFI_OFF); esp_now_hazir = false; digitalWrite(Led, LOW); manual();} // manual mod. el kumandasından veri al   el_kumandasi();
 
     if (otonomMod)  {otonom();}
   }
@@ -554,7 +585,11 @@ void otonom()
 {
 Serial.println("x1");otonom_manuel_gecis();
 
-WiFi.mode(WIFI_STA); // manuel modda kapatilmis olabilir (ADC2 catismasi); ESP-NOW icin geri ac
+if (!esp_now_hazir) {
+  esp_now_baslat(); // WiFi'yi acar VE ESP-NOW peer/callback kaydini yeniden kurar
+} else {
+  WiFi.mode(WIFI_STA); // zaten hazirsa sadece radyo acik kalsin
+}
 
 oto_man_durum="OTONOM";
 oto_man_bco=1024;
